@@ -1,0 +1,10 @@
+README.md
+pyproject.toml
+src/gospelops/__init__.py
+src/gospelops/main.py
+src/gospelops.egg-info/PKG-INFO
+src/gospelops.egg-info/SOURCES.txt
+src/gospelops.egg-info/dependency_links.txt
+src/gospelops.egg-info/entry_points.txt
+src/gospelops.egg-info/requires.txt
+src/gospelops.egg-info/top_level.txt

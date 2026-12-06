@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gospelops"
+version = "0.1.0"
+description = "An interconnected gospel study workstation"
+requires-python = ">=3.11"
+dependencies = [
+    "textual>=1.0,<2.0",
+]
+
+[project.scripts]
+gospelops = "gospelops.main:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

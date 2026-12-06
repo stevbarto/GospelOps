@@ -1,0 +1,6 @@
+Metadata-Version: 2.4
+Name: gospelops
+Version: 0.1.0
+Summary: An interconnected gospel study workstation
+Requires-Python: >=3.11
+Requires-Dist: textual<2.0,>=1.0
