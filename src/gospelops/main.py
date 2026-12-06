@@ -1,9 +1,8 @@
 from rich.text import Text
-
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Label, Static, TabbedContent, TabPane, Tree
-
+from textual.binding import Binding
 from gospelops.scripture.library import ScriptureLibrary
 
 
@@ -61,8 +60,10 @@ class GospelOps(App):
         ("]", "next_chapter", "Next chapter"),
         ("[", "previous_chapter", "Previous chapter"),
         ("ctrl+w", "close_tab", "Close tab"),
+        Binding("f6", "next_tab", "Next tab", priority=True),
+Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
     ]
-
+    
     def __init__(self):
         super().__init__()
 
@@ -124,6 +125,8 @@ class GospelOps(App):
                     "KEYBOARD SHORTCUTS\n"
                     "[      Previous chapter\n"
                     "]      Next chapter\n"
+                    "F6       Next open tab\n"
+                    "Shift+F6 Previous open tab\n"
                     "Ctrl+W Close current tab",
                     id="welcome",
                 )
@@ -278,6 +281,39 @@ class GospelOps(App):
 
     def action_previous_chapter(self) -> None:
         self.navigate_chapter(-1)
+
+    def action_next_tab(self) -> None:
+        tabs = self.query_one("#editor-tabs", TabbedContent)
+
+        if tabs.tab_count < 2:
+            return
+
+        tab_ids = [
+            pane.id
+            for pane in tabs.query(TabPane)
+        ]
+
+        current_index = tab_ids.index(tabs.active)
+        next_index = (current_index + 1) % len(tab_ids)
+
+        tabs.active = tab_ids[next_index]
+
+
+    def action_previous_tab(self) -> None:
+        tabs = self.query_one("#editor-tabs", TabbedContent)
+
+        if tabs.tab_count < 2:
+            return
+
+        tab_ids = [
+            pane.id
+            for pane in tabs.query(TabPane)
+        ]
+
+        current_index = tab_ids.index(tabs.active)
+        previous_index = (current_index - 1) % len(tab_ids)
+
+        tabs.active = tab_ids[previous_index]
 
     async def action_close_tab(self) -> None:
         tabs = self.query_one("#editor-tabs", TabbedContent)
