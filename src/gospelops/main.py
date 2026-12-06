@@ -38,6 +38,10 @@ class GospelOps(App):
         color: $text-muted;
     }
 
+    #editor-tabs {
+        height: 1fr;
+    }
+
     .chapter-scroll {
         height: 1fr;
     }
@@ -54,6 +58,9 @@ class GospelOps(App):
 
     BINDINGS = [
         ("q", "quit", "Quit"),
+        ("]", "next_chapter", "Next chapter"),
+        ("[", "previous_chapter", "Previous chapter"),
+        ("ctrl+w", "close_tab", "Close tab"),
     ]
 
     def __init__(self):
@@ -63,7 +70,22 @@ class GospelOps(App):
             "data/library/scriptures/book-of-mormon.json"
         )
 
+        # Maps scripture references to their open tab IDs.
         self.open_chapters = {}
+
+        # Maps tab IDs to their current scripture references.
+        self.pane_chapters = {}
+
+        # Build an ordered list of every chapter in the library.
+        self.chapter_sequence = []
+
+        for book_name in self.library.list_books():
+            book = self.library.get_book(book_name)
+
+            for chapter in book["chapters"]:
+                self.chapter_sequence.append(
+                    (book_name, chapter["chapter"])
+                )
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -94,25 +116,25 @@ class GospelOps(App):
                 yield tree
 
             with Vertical(id="editor"):
+                yield Static(
+                    "GOSPELOPS\n\n"
+                    "An interconnected gospel study workstation.\n\n"
+                    "No open reading tabs.\n\n"
+                    "Select a chapter from the Explorer to begin.\n\n"
+                    "KEYBOARD SHORTCUTS\n"
+                    "[      Previous chapter\n"
+                    "]      Next chapter\n"
+                    "Ctrl+W Close current tab",
+                    id="welcome",
+                )
+
                 yield TabbedContent(id="editor-tabs")
 
         yield Footer()
 
     def on_mount(self) -> None:
         tabs = self.query_one("#editor-tabs", TabbedContent)
-
-        tabs.add_pane(
-            TabPane(
-                "Welcome",
-                Static(
-                    "GOSPELOPS\n\n"
-                    "An interconnected gospel study workstation.\n\n"
-                    "Select a chapter from the Explorer to begin.",
-                    id="welcome",
-                ),
-                id="welcome-tab",
-            )
-        )
+        tabs.display = False
 
     def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         data = event.node.data
@@ -120,27 +142,9 @@ class GospelOps(App):
         if not data:
             return
 
-        book = data["book"]
-        chapter = data["chapter"]
+        self.open_chapter(data["book"], data["chapter"])
 
-        reference = f"{book} {chapter}"
-
-        resource_id = (
-            f"scripture:bom:{book.lower().replace(' ', '-')}:"
-            f"{chapter}"
-        )
-
-        tabs = self.query_one("#editor-tabs", TabbedContent)
-
-        if resource_id in self.open_chapters:
-            tabs.active = self.open_chapters[resource_id]
-            return
-
-        chapter_data = self.library.get_chapter(book, chapter)
-
-        if chapter_data is None:
-            return
-
+    def make_passage(self, chapter_data: dict) -> Text:
         passage = Text()
 
         for verse in chapter_data["verses"]:
@@ -153,20 +157,48 @@ class GospelOps(App):
             passage.append(verse["text"])
             passage.append("\n\n")
 
-        pane_id = f"chapter-{len(self.open_chapters) + 1}"
+        return passage
+
+    def resource_id(self, book: str, chapter: int) -> str:
+        return (
+            f"scripture:bom:{book.lower().replace(' ', '-')}:"
+            f"{chapter}"
+        )
+
+    def open_chapter(self, book: str, chapter: int) -> None:
+        reference = (book, chapter)
+        resource_id = self.resource_id(book, chapter)
+
+        tabs = self.query_one("#editor-tabs", TabbedContent)
+
+        # If this chapter is already open, switch to its existing tab.
+        if resource_id in self.open_chapters:
+            tabs.active = self.open_chapters[resource_id]
+            return
+
+        chapter_data = self.library.get_chapter(book, chapter)
+
+        if chapter_data is None:
+            return
+
+        passage = self.make_passage(chapter_data)
+
+        pane_id = f"chapter-{len(self.pane_chapters) + 1}"
 
         tabs.add_pane(
             TabPane(
-                reference,
+                f"{book} {chapter}",
                 VerticalScroll(
                     Static(
-                        reference,
+                        f"{book} {chapter}",
                         classes="chapter-heading",
+                        id=f"{pane_id}-heading",
                     ),
                     Static(
                         passage,
                         markup=False,
                         classes="chapter-text",
+                        id=f"{pane_id}-text",
                     ),
                     classes="chapter-scroll",
                 ),
@@ -175,7 +207,97 @@ class GospelOps(App):
         )
 
         self.open_chapters[resource_id] = pane_id
+        self.pane_chapters[pane_id] = reference
+
+        self.query_one("#welcome", Static).display = False
+        tabs.display = True
         tabs.active = pane_id
+
+    def navigate_chapter(self, direction: int) -> None:
+        tabs = self.query_one("#editor-tabs", TabbedContent)
+
+        active_pane = tabs.active
+
+        if active_pane not in self.pane_chapters:
+            return
+
+        current_reference = self.pane_chapters[active_pane]
+
+        try:
+            current_index = self.chapter_sequence.index(current_reference)
+        except ValueError:
+            return
+
+        new_index = current_index + direction
+
+        # Stop at the beginning or end of the library.
+        if not 0 <= new_index < len(self.chapter_sequence):
+            return
+
+        book, chapter = self.chapter_sequence[new_index]
+        new_reference = (book, chapter)
+        new_resource_id = self.resource_id(book, chapter)
+
+        # Don't create duplicate tabs for the same chapter.
+        # If another tab already has it, switch to that tab.
+        if new_resource_id in self.open_chapters:
+            existing_pane = self.open_chapters[new_resource_id]
+
+            if existing_pane != active_pane:
+                tabs.active = existing_pane
+                return
+
+        chapter_data = self.library.get_chapter(book, chapter)
+
+        if chapter_data is None:
+            return
+
+        # Remove the old chapter reference from the registry.
+        old_resource_id = self.resource_id(*current_reference)
+        self.open_chapters.pop(old_resource_id, None)
+
+        # Update the current tab to show the new chapter.
+        self.pane_chapters[active_pane] = new_reference
+        self.open_chapters[new_resource_id] = active_pane
+
+        pane = tabs.get_pane(active_pane)
+        pane.title = f"{book} {chapter}"
+
+        tab = tabs.get_tab(active_pane)
+        tab.label = f"{book} {chapter}"
+
+        heading = self.query_one(f"#{active_pane}-heading", Static)
+        heading.update(f"{book} {chapter}")
+
+        passage = self.make_passage(chapter_data)
+        text_widget = self.query_one(f"#{active_pane}-text", Static)
+        text_widget.update(passage)
+
+    def action_next_chapter(self) -> None:
+        self.navigate_chapter(1)
+
+    def action_previous_chapter(self) -> None:
+        self.navigate_chapter(-1)
+
+    async def action_close_tab(self) -> None:
+        tabs = self.query_one("#editor-tabs", TabbedContent)
+        active_pane = tabs.active
+
+        # Nothing to close if no scripture tab is active.
+        if active_pane not in self.pane_chapters:
+            return
+
+        reference = self.pane_chapters.pop(active_pane)
+        resource_id = self.resource_id(*reference)
+
+        self.open_chapters.pop(resource_id, None)
+
+        await tabs.remove_pane(active_pane)
+
+        # Show the welcome screen when the last tab closes.
+        if tabs.tab_count == 0:
+            tabs.display = False
+            self.query_one("#welcome", Static).display = True
 
 
 def main():
