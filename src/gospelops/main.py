@@ -3,7 +3,50 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Label, Static, TabbedContent, TabPane, Tree
 from textual.binding import Binding
+from textual.screen import ModalScreen
+from textual.widgets import Input
 from gospelops.scripture.library import ScriptureLibrary
+
+
+class ReferenceScreen(ModalScreen):
+    CSS = """
+    ReferenceScreen {
+        align: center middle;
+    }
+
+    #reference-dialog {
+        width: 60;
+        height: auto;
+        border: round $primary;
+        background: $surface;
+        padding: 1 2;
+    }
+
+    #reference-input {
+        width: 1fr;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "cancel", "Cancel"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="reference-dialog"):
+            yield Label("GO TO SCRIPTURE REFERENCE")
+            yield Input(
+                placeholder="Enter a reference (e.g. Alma 32)",
+                id="reference-input",
+            )
+
+    def on_mount(self) -> None:
+        self.query_one("#reference-input", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.dismiss(event.value.strip())
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class GospelOps(App):
@@ -61,15 +104,14 @@ class GospelOps(App):
         ("[", "previous_chapter", "Previous chapter"),
         ("ctrl+w", "close_tab", "Close tab"),
         Binding("f6", "next_tab", "Next tab", priority=True),
-Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
+        Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
+        ("/", "open_reference", "Go to reference"),
     ]
-    
+
     def __init__(self):
         super().__init__()
 
-        self.library = ScriptureLibrary(
-            "data/library/scriptures/book-of-mormon.json"
-        )
+        self.library = ScriptureLibrary("data/library/scriptures/book-of-mormon.json")
 
         # Maps scripture references to their open tab IDs.
         self.open_chapters = {}
@@ -84,9 +126,7 @@ Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
             book = self.library.get_book(book_name)
 
             for chapter in book["chapters"]:
-                self.chapter_sequence.append(
-                    (book_name, chapter["chapter"])
-                )
+                self.chapter_sequence.append((book_name, chapter["chapter"]))
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -127,7 +167,8 @@ Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
                     "]      Next chapter\n"
                     "F6       Next open tab\n"
                     "Shift+F6 Previous open tab\n"
-                    "Ctrl+W Close current tab",
+                    "Ctrl+W   Close current tab\n"
+                    "/        Go to scripture reference",
                     id="welcome",
                 )
 
@@ -163,10 +204,7 @@ Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
         return passage
 
     def resource_id(self, book: str, chapter: int) -> str:
-        return (
-            f"scripture:bom:{book.lower().replace(' ', '-')}:"
-            f"{chapter}"
-        )
+        return f"scripture:bom:{book.lower().replace(' ', '-')}:{chapter}"
 
     def open_chapter(self, book: str, chapter: int) -> None:
         reference = (book, chapter)
@@ -288,16 +326,12 @@ Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
         if tabs.tab_count < 2:
             return
 
-        tab_ids = [
-            pane.id
-            for pane in tabs.query(TabPane)
-        ]
+        tab_ids = [pane.id for pane in tabs.query(TabPane)]
 
         current_index = tab_ids.index(tabs.active)
         next_index = (current_index + 1) % len(tab_ids)
 
         tabs.active = tab_ids[next_index]
-
 
     def action_previous_tab(self) -> None:
         tabs = self.query_one("#editor-tabs", TabbedContent)
@@ -305,10 +339,7 @@ Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
         if tabs.tab_count < 2:
             return
 
-        tab_ids = [
-            pane.id
-            for pane in tabs.query(TabPane)
-        ]
+        tab_ids = [pane.id for pane in tabs.query(TabPane)]
 
         current_index = tab_ids.index(tabs.active)
         previous_index = (current_index - 1) % len(tab_ids)
@@ -334,6 +365,61 @@ Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
         if tabs.tab_count == 0:
             tabs.display = False
             self.query_one("#welcome", Static).display = True
+
+    def action_open_reference(self) -> None:
+        self.push_screen(
+            ReferenceScreen(),
+            self.handle_reference,
+        )
+
+    def handle_reference(self, reference: str | None) -> None:
+        if not reference:
+            return
+
+        parts = reference.strip().rsplit(" ", 1)
+
+        if len(parts) != 2:
+            self.notify(
+                "Enter a reference like Alma 32.",
+                severity="warning",
+            )
+            return
+
+        book_name, chapter_text = parts
+
+        if not chapter_text.isdigit():
+            self.notify(
+                "Chapter must be a number.",
+                severity="warning",
+            )
+            return
+
+        matching_book = next(
+            (
+                name
+                for name in self.library.list_books()
+                if name.lower() == book_name.lower()
+            ),
+            None,
+        )
+
+        if matching_book is None:
+            self.notify(
+                f"Book not found: {book_name}",
+                severity="warning",
+            )
+            return
+
+        chapter_number = int(chapter_text)
+
+        if self.library.get_chapter(matching_book, chapter_number) is None:
+            self.notify(
+                f"{matching_book} has no chapter {chapter_number}.",
+                severity="warning",
+            )
+            return
+
+        self.open_chapter(matching_book, chapter_number)
 
 
 def main():
