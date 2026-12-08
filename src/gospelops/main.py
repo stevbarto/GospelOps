@@ -49,6 +49,10 @@ class ReferenceScreen(ModalScreen):
         self.dismiss(None)
 
 
+class VerseWidget(Static):
+    can_focus = True
+
+
 class GospelOps(App):
     TITLE = "GospelOps"
     SUB_TITLE = "An interconnected gospel study workstation"
@@ -96,6 +100,16 @@ class GospelOps(App):
     .chapter-text {
         padding: 1 2 2 2;
     }
+
+    VerseWidget {
+        padding: 0 2;
+        margin-bottom: 1;
+        height: auto;
+    }
+
+    VerseWidget:focus {
+        background: $boost;
+    }
     """
 
     BINDINGS = [
@@ -106,6 +120,8 @@ class GospelOps(App):
         Binding("f6", "next_tab", "Next tab", priority=True),
         Binding("shift+f6", "previous_tab", "Previous tab", priority=True),
         ("/", "open_reference", "Go to reference"),
+        ("j", "next_verse", "Next verse"),
+        ("k", "previous_verse", "Previous verse"),
     ]
 
     def __init__(self):
@@ -188,20 +204,24 @@ class GospelOps(App):
 
         self.open_chapter(data["book"], data["chapter"])
 
-    def make_passage(self, chapter_data: dict) -> Text:
-        passage = Text()
+    def make_verse_widgets(self, chapter_data: dict, pane_id: str) -> list[VerseWidget]:
+        widgets = []
 
         for verse in chapter_data["verses"]:
-            passage.append(
-                str(verse["verse"]),
-                style="bold cyan",
+            content = Text()
+            content.append(str(verse["verse"]), style="bold cyan")
+            content.append(" ")
+            content.append(verse["text"])
+
+            widgets.append(
+                VerseWidget(
+                    content,
+                    markup=False,
+                    id=f"{pane_id}-verse-{verse['verse']}",
+                )
             )
 
-            passage.append(" ")
-            passage.append(verse["text"])
-            passage.append("\n\n")
-
-        return passage
+        return widgets
 
     def resource_id(self, book: str, chapter: int) -> str:
         return f"scripture:bom:{book.lower().replace(' ', '-')}:{chapter}"
@@ -222,26 +242,21 @@ class GospelOps(App):
         if chapter_data is None:
             return
 
-        passage = self.make_passage(chapter_data)
-
         pane_id = f"chapter-{len(self.pane_chapters) + 1}"
 
         tabs.add_pane(
             TabPane(
                 f"{book} {chapter}",
-                VerticalScroll(
+                Vertical(
                     Static(
                         f"{book} {chapter}",
                         classes="chapter-heading",
-                        id=f"{pane_id}-heading",
                     ),
-                    Static(
-                        passage,
-                        markup=False,
-                        classes="chapter-text",
-                        id=f"{pane_id}-text",
+                    VerticalScroll(
+                        *self.make_verse_widgets(chapter_data, pane_id),
+                        id=f"{pane_id}-verses",
+                        classes="chapter-scroll",
                     ),
-                    classes="chapter-scroll",
                 ),
                 id=pane_id,
             )
@@ -253,6 +268,8 @@ class GospelOps(App):
         self.query_one("#welcome", Static).display = False
         tabs.display = True
         tabs.active = pane_id
+
+        self.call_after_refresh(self.focus_first_verse, pane_id)
 
     def navigate_chapter(self, direction: int) -> None:
         tabs = self.query_one("#editor-tabs", TabbedContent)
@@ -309,10 +326,6 @@ class GospelOps(App):
 
         heading = self.query_one(f"#{active_pane}-heading", Static)
         heading.update(f"{book} {chapter}")
-
-        passage = self.make_passage(chapter_data)
-        text_widget = self.query_one(f"#{active_pane}-text", Static)
-        text_widget.update(passage)
 
     def action_next_chapter(self) -> None:
         self.navigate_chapter(1)
@@ -420,6 +433,33 @@ class GospelOps(App):
             return
 
         self.open_chapter(matching_book, chapter_number)
+
+    def focus_first_verse(self, pane_id: str) -> None:
+        first_verse = self.query_one(
+            f"#{pane_id}-verse-1",
+            VerseWidget,
+        )
+        first_verse.focus()
+
+    def action_next_verse(self) -> None:
+        if not isinstance(self.focused, VerseWidget):
+            return
+
+        verses = list(self.focused.parent.query(VerseWidget))
+        current_index = verses.index(self.focused)
+
+        if current_index < len(verses) - 1:
+            verses[current_index + 1].focus()
+
+    def action_previous_verse(self) -> None:
+        if not isinstance(self.focused, VerseWidget):
+            return
+
+        verses = list(self.focused.parent.query(VerseWidget))
+        current_index = verses.index(self.focused)
+
+        if current_index > 0:
+            verses[current_index - 1].focus()
 
 
 def main():
