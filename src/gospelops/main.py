@@ -127,7 +127,7 @@ class GospelOps(App):
     def __init__(self):
         super().__init__()
 
-        self.library = ScriptureLibrary("data/library/scriptures/book-of-mormon.json")
+        self.library = ScriptureLibrary("data/library/scriptures")
 
         # Maps scripture references to their open tab IDs.
         self.open_chapters = {}
@@ -138,11 +138,14 @@ class GospelOps(App):
         # Build an ordered list of every chapter in the library.
         self.chapter_sequence = []
 
-        for book_name in self.library.list_books():
-            book = self.library.get_book(book_name)
+        for volume_id in self.library.list_volumes():
+            for group_name in self.library.list_groups(volume_id):
+                group = self.library.get_group(volume_id, group_name)
 
-            for chapter in book["chapters"]:
-                self.chapter_sequence.append((book_name, chapter["chapter"]))
+                for chapter in group["chapters"]:
+                    self.chapter_sequence.append(
+                        (volume_id, group_name, chapter["chapter"])
+                    )
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -154,21 +157,24 @@ class GospelOps(App):
                 tree = Tree("GospelOps", id="scripture-tree")
                 tree.root.expand()
 
-                bom = tree.root.add("Book of Mormon")
-                bom.expand()
+                for volume_id in self.library.list_volumes():
+                    volume_title = self.library.get_volume_title(volume_id)
+                    volume_node = tree.root.add(volume_title)
+                    volume_node.expand()
 
-                for book_name in self.library.list_books():
-                    book = self.library.get_book(book_name)
-                    book_node = bom.add(book_name)
+                    for group_name in self.library.list_groups(volume_id):
+                        group = self.library.get_group(volume_id, group_name)
+                        group_node = volume_node.add(group_name)
 
-                    for chapter in book["chapters"]:
-                        book_node.add_leaf(
-                            chapter["reference"],
-                            data={
-                                "book": book_name,
-                                "chapter": chapter["chapter"],
-                            },
-                        )
+                        for chapter in group["chapters"]:
+                            group_node.add_leaf(
+                                chapter["reference"],
+                                data={
+                                    "volume_id": volume_id,
+                                    "group": group_name,
+                                    "chapter": chapter["chapter"],
+                                },
+                            )
 
                 yield tree
 
@@ -202,7 +208,11 @@ class GospelOps(App):
         if not data:
             return
 
-        self.open_chapter(data["book"], data["chapter"])
+        self.open_chapter(
+            data["volume_id"],
+            data["group"],
+            data["chapter"],
+        )
 
     def make_verse_widgets(self, chapter_data: dict, pane_id: str) -> list[VerseWidget]:
         widgets = []
@@ -223,12 +233,22 @@ class GospelOps(App):
 
         return widgets
 
-    def resource_id(self, book: str, chapter: int) -> str:
-        return f"scripture:bom:{book.lower().replace(' ', '-')}:{chapter}"
+    def resource_id(
+        self,
+        volume_id: str,
+        group_name: str,
+        chapter: int,
+    ) -> str:
+        return f"scripture:{volume_id}:{group_name.lower().replace(' ', '-')}:{chapter}"
 
-    def open_chapter(self, book: str, chapter: int) -> None:
-        reference = (book, chapter)
-        resource_id = self.resource_id(book, chapter)
+    def open_chapter(
+        self,
+        volume_id: str,
+        group_name: str,
+        chapter: int,
+    ) -> None:
+        reference = (volume_id, group_name, chapter)
+        resource_id = self.resource_id(*reference)
 
         tabs = self.query_one("#editor-tabs", TabbedContent)
 
@@ -237,20 +257,22 @@ class GospelOps(App):
             tabs.active = self.open_chapters[resource_id]
             return
 
-        chapter_data = self.library.get_chapter(book, chapter)
+        chapter_data = self.library.get_chapter(*reference)
 
         if chapter_data is None:
             return
 
         pane_id = f"chapter-{len(self.pane_chapters) + 1}"
+        title = chapter_data["reference"]
 
         tabs.add_pane(
             TabPane(
-                f"{book} {chapter}",
+                title,
                 Vertical(
                     Static(
-                        f"{book} {chapter}",
+                        title,
                         classes="chapter-heading",
+                        id=f"{pane_id}-heading",
                     ),
                     VerticalScroll(
                         *self.make_verse_widgets(chapter_data, pane_id),
@@ -393,46 +415,63 @@ class GospelOps(App):
 
         if len(parts) != 2:
             self.notify(
-                "Enter a reference like Alma 32.",
+                "Enter a reference like Alma 32 or D&C 19.",
                 severity="warning",
             )
             return
 
-        book_name, chapter_text = parts
+        group_name, chapter_text = parts
 
         if not chapter_text.isdigit():
             self.notify(
-                "Chapter must be a number.",
-                severity="warning",
-            )
-            return
-
-        matching_book = next(
-            (
-                name
-                for name in self.library.list_books()
-                if name.lower() == book_name.lower()
-            ),
-            None,
-        )
-
-        if matching_book is None:
-            self.notify(
-                f"Book not found: {book_name}",
+                "Chapter or section must be a number.",
                 severity="warning",
             )
             return
 
         chapter_number = int(chapter_text)
+        search_name = group_name.lower()
 
-        if self.library.get_chapter(matching_book, chapter_number) is None:
-            self.notify(
-                f"{matching_book} has no chapter {chapter_number}.",
-                severity="warning",
-            )
-            return
+        for volume_id in self.library.list_volumes():
+            for name in self.library.list_groups(volume_id):
+                matches = name.lower() == search_name
 
-        self.open_chapter(matching_book, chapter_number)
+                # D&C sections can be referenced by either name.
+                if volume_id == "doctrine-and-covenants":
+                    matches = search_name in {
+                        "d&c",
+                        "dc",
+                        "doctrine and covenants",
+                        "sections",
+                    }
+
+                if not matches:
+                    continue
+
+                chapter = self.library.get_chapter(
+                    volume_id,
+                    name,
+                    chapter_number,
+                )
+
+                if chapter is not None:
+                    self.open_chapter(
+                        volume_id,
+                        name,
+                        chapter_number,
+                    )
+                    return
+
+                self.notify(
+                    f"{group_name} has no chapter or section {chapter_number}.",
+                    severity="warning",
+                )
+                return
+
+        self.notify(
+            f"Book or volume not found: {group_name}",
+            severity="warning",
+        )
 
     def focus_first_verse(self, pane_id: str) -> None:
         first_verse = self.query_one(
