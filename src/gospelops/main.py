@@ -202,13 +202,13 @@ class GospelOps(App):
         tabs = self.query_one("#editor-tabs", TabbedContent)
         tabs.display = False
 
-    def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
+    async def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         data = event.node.data
 
         if not data:
             return
 
-        self.open_chapter(
+        await self.open_chapter(
             data["volume_id"],
             data["group"],
             data["chapter"],
@@ -241,7 +241,7 @@ class GospelOps(App):
     ) -> str:
         return f"scripture:{volume_id}:{group_name.lower().replace(' ', '-')}:{chapter}"
 
-    def open_chapter(
+    async def open_chapter(
         self,
         volume_id: str,
         group_name: str,
@@ -265,7 +265,7 @@ class GospelOps(App):
         pane_id = f"chapter-{len(self.pane_chapters) + 1}"
         title = chapter_data["reference"]
 
-        tabs.add_pane(
+        await tabs.add_pane(
             TabPane(
                 title,
                 Vertical(
@@ -293,9 +293,8 @@ class GospelOps(App):
 
         self.call_after_refresh(self.focus_first_verse, pane_id)
 
-    def navigate_chapter(self, direction: int) -> None:
+    async def navigate_chapter(self, direction: int) -> None:
         tabs = self.query_one("#editor-tabs", TabbedContent)
-
         active_pane = tabs.active
 
         if active_pane not in self.pane_chapters:
@@ -314,12 +313,11 @@ class GospelOps(App):
         if not 0 <= new_index < len(self.chapter_sequence):
             return
 
-        book, chapter = self.chapter_sequence[new_index]
-        new_reference = (book, chapter)
-        new_resource_id = self.resource_id(book, chapter)
+        volume_id, group_name, chapter_number = self.chapter_sequence[new_index]
+        new_reference = (volume_id, group_name, chapter_number)
+        new_resource_id = self.resource_id(*new_reference)
 
-        # Don't create duplicate tabs for the same chapter.
-        # If another tab already has it, switch to that tab.
+        # If the destination is already open, switch to that tab.
         if new_resource_id in self.open_chapters:
             existing_pane = self.open_chapters[new_resource_id]
 
@@ -327,7 +325,7 @@ class GospelOps(App):
                 tabs.active = existing_pane
                 return
 
-        chapter_data = self.library.get_chapter(book, chapter)
+        chapter_data = self.library.get_chapter(*new_reference)
 
         if chapter_data is None:
             return
@@ -336,24 +334,37 @@ class GospelOps(App):
         old_resource_id = self.resource_id(*current_reference)
         self.open_chapters.pop(old_resource_id, None)
 
-        # Update the current tab to show the new chapter.
+        # Update the current tab's reference.
         self.pane_chapters[active_pane] = new_reference
         self.open_chapters[new_resource_id] = active_pane
 
+        title = chapter_data["reference"]
+
         pane = tabs.get_pane(active_pane)
-        pane.title = f"{book} {chapter}"
+        pane.title = title
 
         tab = tabs.get_tab(active_pane)
-        tab.label = f"{book} {chapter}"
+        tab.label = title
 
         heading = self.query_one(f"#{active_pane}-heading", Static)
-        heading.update(f"{book} {chapter}")
+        heading.update(title)
 
-    def action_next_chapter(self) -> None:
-        self.navigate_chapter(1)
+        # Replace the verses in the existing reading pane.
+        verse_scroll = self.query_one(
+            f"#{active_pane}-verses",
+            VerticalScroll,
+        )
 
-    def action_previous_chapter(self) -> None:
-        self.navigate_chapter(-1)
+        await verse_scroll.remove_children()
+        await verse_scroll.mount(*self.make_verse_widgets(chapter_data, active_pane))
+
+        self.call_after_refresh(self.focus_first_verse, active_pane)
+
+    async def action_next_chapter(self) -> None:
+        await self.navigate_chapter(1)
+
+    async def action_previous_chapter(self) -> None:
+        await self.navigate_chapter(-1)
 
     def action_next_tab(self) -> None:
         tabs = self.query_one("#editor-tabs", TabbedContent)
@@ -407,7 +418,7 @@ class GospelOps(App):
             self.handle_reference,
         )
 
-    def handle_reference(self, reference: str | None) -> None:
+    async def handle_reference(self, reference: str | None) -> None:
         if not reference:
             return
 
@@ -455,7 +466,7 @@ class GospelOps(App):
                 )
 
                 if chapter is not None:
-                    self.open_chapter(
+                    await self.open_chapter(
                         volume_id,
                         name,
                         chapter_number,

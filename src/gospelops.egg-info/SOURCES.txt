@@ -8,3 +8,6 @@ src/gospelops.egg-info/dependency_links.txt
 src/gospelops.egg-info/entry_points.txt
 src/gospelops.egg-info/requires.txt
 src/gospelops.egg-info/top_level.txt
+src/gospelops/scripture/__init__.py
+src/gospelops/scripture/library.py
+tests/test_scripture.py
