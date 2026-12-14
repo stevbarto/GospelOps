@@ -155,6 +155,7 @@ class GospelOps(App):
                 yield Label("EXPLORER")
 
                 tree = Tree("GospelOps", id="scripture-tree")
+                tree.guide_depth = 2
                 tree.root.expand()
 
                 for volume_id in self.library.list_volumes():
@@ -166,15 +167,31 @@ class GospelOps(App):
                         group = self.library.get_group(volume_id, group_name)
                         group_node = volume_node.add(group_name)
 
-                        for chapter in group["chapters"]:
-                            group_node.add_leaf(
-                                chapter["reference"],
-                                data={
-                                    "volume_id": volume_id,
-                                    "group": group_name,
-                                    "chapter": chapter["chapter"],
-                                },
+                        chapters = group["chapters"]
+
+                        # Organize chapters into expandable ranges of 10.
+                        for start in range(0, len(chapters), 10):
+                            chapter_range = chapters[start : start + 10]
+                            first = chapter_range[0]["chapter"]
+                            last = chapter_range[-1]["chapter"]
+
+                            range_label = (
+                                f"Sections {first}–{last}"
+                                if volume_id == "doctrine-and-covenants"
+                                else f"Chapters {first}–{last}"
                             )
+
+                            range_node = group_node.add(range_label)
+
+                            for chapter in chapter_range:
+                                range_node.add_leaf(
+                                    chapter["reference"],
+                                    data={
+                                        "volume_id": volume_id,
+                                        "group": group_name,
+                                        "chapter": chapter["chapter"],
+                                    },
+                                )
 
                 yield tree
 
